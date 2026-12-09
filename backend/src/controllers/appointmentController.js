@@ -100,7 +100,10 @@ exports.cancel = asyncHandler(async (req, res) => {
     throw new HttpError(400, `Appointments can only be cancelled more than ${config.rules.cancelMinHours} hours before they start.`, 'TOO_LATE');
   }
   // cancellation sets active_slot = NULL, so the slot becomes available again
-  await pool.query(`UPDATE appointments SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'booked'`, [toSqlDateTime(new Date()), id]);
+  await pool.query(
+    `UPDATE appointments SET status = 'cancelled', active_slot = NULL, cancelled_at = ? WHERE id = ? AND status = 'booked'`,
+    [toSqlDateTime(new Date()), id]
+  );
   res.json({ ok: true });
 });
 
