@@ -14,7 +14,6 @@ const withFlags = (a, now = new Date()) => {
   };
 };
 
-// F5 - book a free slot
 exports.book = asyncHandler(async (req, res) => {
   const doctorId = Number(req.body.doctor_id);
   const startAt = normaliseDateTime(req.body.start_at);
@@ -27,7 +26,6 @@ exports.book = asyncHandler(async (req, res) => {
   const [[doc]] = await pool.query('SELECT id FROM doctors WHERE id = ?', [doctorId]);
   if (!doc) throw new HttpError(404, 'Doctor not found.');
 
-  // The requested time must be a real slot generated from this doctor's weekly availability
   const date = startAt.slice(0, 10);
   const [blocks] = await pool.query(
     `SELECT TIME_FORMAT(start_time,'%H:%i') AS start_time, TIME_FORMAT(end_time,'%H:%i') AS end_time
@@ -39,7 +37,6 @@ exports.book = asyncHandler(async (req, res) => {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    // Lock the patient's row so two quick clicks cannot both slip under the limit of 2.
     await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
 
     const [[{ n }]] = await conn.query(
@@ -65,7 +62,6 @@ exports.book = asyncHandler(async (req, res) => {
     res.status(201).json({ appointment: { id: r.insertId, doctor_id: doctorId, start_at: startAt, status: 'booked', notes } });
   } catch (err) {
     await conn.rollback();
-    // The UNIQUE(doctor_id, active_slot) key stops two patients taking the same slot.
     if (err.code === 'ER_DUP_ENTRY') throw new HttpError(409, 'Someone just booked that slot. Please choose another.', 'SLOT_TAKEN');
     throw err;
   } finally {
@@ -73,7 +69,6 @@ exports.book = asyncHandler(async (req, res) => {
   }
 });
 
-// Patient: my appointments
 exports.mine = asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT a.id, a.start_at, a.status, a.notes, a.doctor_notes, a.doctor_id, u.name AS doctor_name, d.specialty
@@ -90,7 +85,6 @@ exports.mine = asyncHandler(async (req, res) => {
   });
 });
 
-// F6 - cancel (only when the visit starts in more than 2 hours)
 exports.cancel = asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   const [[appt]] = await pool.query('SELECT id, patient_id, start_at, status FROM appointments WHERE id = ?', [id]);
@@ -99,12 +93,10 @@ exports.cancel = asyncHandler(async (req, res) => {
   if (!canCancel(parseSql(appt.start_at))) {
     throw new HttpError(400, `Appointments can only be cancelled more than ${config.rules.cancelMinHours} hours before they start.`, 'TOO_LATE');
   }
-  // cancellation sets active_slot = NULL, so the slot becomes available again
   await pool.query(`UPDATE appointments SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'booked'`, [toSqlDateTime(new Date()), id]);
   res.json({ ok: true });
 });
 
-// Doctor: all of MY appointments for the profile page (scope = upcoming | past | all)
 exports.doctorList = asyncHandler(async (req, res) => {
   const scope = ['upcoming', 'past', 'all'].includes(req.query.scope) ? req.query.scope : 'upcoming';
   const now = toSqlDateTime(new Date());
@@ -122,7 +114,6 @@ exports.doctorList = asyncHandler(async (req, res) => {
   res.json({ scope, appointments: rows });
 });
 
-// Doctor: my day
 exports.doctorDay = asyncHandler(async (req, res) => {
   const date = req.query.date && isValidDateStr(req.query.date) ? req.query.date : toSqlDate(new Date());
   const [rows] = await pool.query(
@@ -135,7 +126,6 @@ exports.doctorDay = asyncHandler(async (req, res) => {
   res.json({ date, appointments: rows });
 });
 
-// Doctor: mark completed / no-show and keep visit notes
 exports.updateStatus = asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   const [[appt]] = await pool.query('SELECT id, doctor_id, start_at, status FROM appointments WHERE id = ?', [id]);
@@ -155,7 +145,6 @@ exports.updateStatus = asyncHandler(async (req, res) => {
     }
     sets.push('status = ?');
     params.push(status);
-    // Database-level slot lock: NULL means the slot is available again.
     sets.push('active_slot = ?');
     params.push(status === 'booked' ? appt.start_at : null);
   }
